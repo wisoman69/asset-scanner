@@ -1,0 +1,1265 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Asset Scanner - Inventario IT</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- html5-qrcode per scansione Barcode/QR da fotocamera -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <!-- SheetJS (xlsx) per esportazione diretta in file Excel reale (.xlsx) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Stile del contenitore video della fotocamera */
+        #reader {
+            width: 100%;
+            border-radius: 0.75rem;
+            overflow: hidden;
+            background-color: #0f172a;
+        }
+        #reader video {
+            border-radius: 0.75rem;
+            object-fit: cover;
+        }
+        /* Nascondi la barra di scorrimento sui badge orizzontali */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Animazione flash verde al rilevamento codice */
+        @keyframes scanSuccessFlash {
+            0% { background-color: rgba(16, 185, 129, 0.35); border-color: #10b981; }
+            100% { background-color: #ffffff; border-color: #e2e8f0; }
+        }
+        .scan-flash {
+            animation: scanSuccessFlash 0.8s ease-out;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen pb-12">
+
+    <!-- Header Fisso in Alto -->
+    <header class="sticky top-0 z-30 bg-indigo-700 text-white shadow-md">
+        <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <div class="bg-white/20 p-2 rounded-xl backdrop-blur-sm">
+                    <i data-lucide="scan-barcode" class="w-6 h-6 text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold leading-tight tracking-tight">Asset Scanner</h1>
+                    <p class="text-[11px] text-indigo-200 font-medium">Inventario IT Rapido</p>
+                </div>
+            </div>
+            <!-- Badge Totale -->
+            <div class="bg-indigo-800/80 border border-indigo-500/40 px-3 py-1.5 rounded-full flex items-center gap-1.5">
+                <span id="cloud-status-dot" class="w-2 h-2 rounded-full bg-amber-400" title="Stato cloud"></span>
+                <span class="text-xs text-indigo-200 font-medium">Totale:</span>
+                <span id="total-count" class="text-sm font-extrabold text-white">0</span>
+            </div>
+        </div>
+
+        <!-- Barra Riepilogo Categorie (scorrevole orizzontalmente su mobile) -->
+        <div class="bg-indigo-800/90 border-t border-indigo-600/50 px-4 py-2 overflow-x-auto no-scrollbar">
+            <div class="max-w-lg mx-auto flex items-center gap-2 text-xs whitespace-nowrap" id="category-stats">
+                <!-- Popolato via JS -->
+            </div>
+        </div>
+    </header>
+
+    <!-- Container Principale -->
+    <main class="max-w-lg mx-auto px-4 pt-4 space-y-4">
+
+        <!-- Toast / Notifiche non bloccanti -->
+        <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none space-y-2"></div>
+
+        <!-- SEZIONE 1: Scanner Fotocamera -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-3.5 flex items-center justify-between border-b border-slate-100">
+                <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
+                    <i data-lucide="camera" class="w-4 h-4 text-indigo-600"></i>
+                    Scanner Fotocamera
+                </h2>
+                <div class="flex gap-2">
+                    <button id="btn-start-scan" type="button" onclick="startScanner()"
+                        class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm">
+                        <i data-lucide="play" class="w-3.5 h-3.5"></i>
+                        Avvia Fotocamera
+                    </button>
+                    <button id="btn-stop-scan" type="button" onclick="stopScanner()"
+                        class="hidden bg-rose-600 hover:bg-rose-700 active:scale-95 transition text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm">
+                        <i data-lucide="square" class="w-3.5 h-3.5"></i>
+                        Ferma
+                    </button>
+                </div>
+            </div>
+
+            <!-- Area Anteprima Fotocamera -->
+            <div class="p-3 bg-slate-50 space-y-2.5">
+                <!-- Selettore Fotocamera / Webcam -->
+                <div id="camera-select-wrap" class="hidden">
+                    <label for="camera-select" class="block text-[11px] font-semibold text-slate-500 mb-1">
+                        Fotocamera / Webcam attiva
+                    </label>
+                    <select id="camera-select" onchange="onCameraChange()"
+                        class="w-full text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </select>
+                </div>
+
+                <!-- Controlli rapidi messa a fuoco e torcia (visibili solo a scanner attivo) -->
+                <div id="camera-controls" class="hidden flex gap-2">
+                    <button id="btn-refocus" type="button" onclick="triggerRefocus()"
+                        class="flex-1 bg-white hover:bg-slate-100 active:scale-95 transition border border-slate-300 text-slate-700 text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm">
+                        <i data-lucide="focus" class="w-3.5 h-3.5 text-indigo-600"></i>
+                        Metti a fuoco
+                    </button>
+                    <button id="btn-torch" type="button" onclick="toggleTorch()"
+                        class="hidden flex-1 bg-amber-50 hover:bg-amber-100 active:scale-95 transition border border-amber-300 text-amber-800 text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm">
+                        <i data-lucide="flashlight" class="w-3.5 h-3.5"></i>
+                        Torcia
+                    </button>
+                </div>
+
+                <!-- Opzione Scansione Continua -->
+                <label class="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer select-none">
+                    <span class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                        <i data-lucide="repeat" class="w-3.5 h-3.5 text-indigo-600"></i>
+                        Tieni la fotocamera accesa dopo la lettura
+                    </span>
+                    <input type="checkbox" id="continuous-scan-toggle" checked
+                        class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                </label>
+
+                <div id="scanner-placeholder" class="flex flex-col items-center justify-center py-6 px-4 text-center rounded-xl border-2 border-dashed border-slate-300 bg-white">
+                    <div class="w-12 h-12 rounded-full bg-indigo-50 flex items-center justify-center mb-2.5">
+                        <i data-lucide="qr-code" class="w-6 h-6 text-indigo-500"></i>
+                    </div>
+                    <p class="text-sm font-medium text-slate-600">Fotocamera in pausa</p>
+                    <p class="text-xs text-slate-400 mt-1">Tocca "Avvia Fotocamera" oppure usa "Scatta Foto" qui sotto se il browser blocca il video live.</p>
+                </div>
+                <div id="reader" class="hidden"></div>
+                <div id="camera-error" class="hidden mt-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"></div>
+
+                <!-- Alternativa con fotocamera nativa / foto -->
+                <input type="file" id="barcode-file-input" accept="image/*" capture="environment" class="hidden" onchange="handleImageScan(this)">
+                <button type="button" onclick="document.getElementById('barcode-file-input').click()"
+                    class="w-full bg-white hover:bg-slate-100 active:scale-[0.98] transition border border-slate-300 text-slate-700 text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 shadow-sm">
+                    <i data-lucide="camera" class="w-4 h-4 text-indigo-600"></i>
+                    Scatta Foto al Codice (alternativa se il video non parte)
+                </button>
+            </div>
+        </section>
+
+        <!-- SEZIONE 2: Modulo Asset -->
+        <section id="form-card" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+            <!-- Input Numero Asset -->
+            <div>
+                <div class="flex items-center justify-between mb-1.5">
+                    <label for="asset-code" class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Numero Asset *
+                    </label>
+                    <button type="button" onclick="clearAssetInput()" class="text-xs text-indigo-600 font-medium hover:underline">
+                        Pulisci
+                    </button>
+                </div>
+                <div class="relative">
+                    <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                        <i data-lucide="hash" class="w-5 h-5 text-slate-400"></i>
+                    </div>
+                    <input type="text" id="asset-code" placeholder="Scansiona o scrivi il codice..." autocomplete="off"
+                        class="w-full pl-11 pr-4 py-3.5 text-base font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition">
+                </div>
+            </div>
+
+            <!-- Selezione Tipo Dispositivo (5 pulsanti grandi touch-friendly) -->
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Tipo Dispositivo *
+                </label>
+                <div class="grid grid-cols-2 gap-2.5" id="device-type-grid">
+                    <!-- PC Portatile -->
+                    <button type="button" data-type="PC Portatile" onclick="selectDeviceType(this)"
+                        class="device-btn flex items-center gap-3 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95 text-left">
+                        <div class="icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="laptop" class="w-5 h-5"></i>
+                        </div>
+                        <span>PC Portatile</span>
+                    </button>
+
+                    <!-- PC Fisso -->
+                    <button type="button" data-type="PC Fisso" onclick="selectDeviceType(this)"
+                        class="device-btn flex items-center gap-3 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95 text-left">
+                        <div class="icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="cpu" class="w-5 h-5"></i>
+                        </div>
+                        <span>PC Fisso</span>
+                    </button>
+
+                    <!-- Telefono -->
+                    <button type="button" data-type="Telefono" onclick="selectDeviceType(this)"
+                        class="device-btn flex items-center gap-3 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95 text-left">
+                        <div class="icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="smartphone" class="w-5 h-5"></i>
+                        </div>
+                        <span>Telefono</span>
+                    </button>
+
+                    <!-- Monitor -->
+                    <button type="button" data-type="Monitor" onclick="selectDeviceType(this)"
+                        class="device-btn flex items-center gap-3 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95 text-left">
+                        <div class="icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="monitor" class="w-5 h-5"></i>
+                        </div>
+                        <span>Monitor</span>
+                    </button>
+
+                    <!-- Docking Station (larghezza intera per simmetria ottimale su mobile) -->
+                    <button type="button" data-type="Docking Station" onclick="selectDeviceType(this)"
+                        class="device-btn col-span-2 flex items-center justify-center gap-3 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95">
+                        <div class="icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="cable" class="w-5 h-5"></i>
+                        </div>
+                        <span>Docking Station</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Selezione Posizione / Ubicazione -->
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Posizione / Ubicazione *
+                </label>
+                <div class="grid grid-cols-2 gap-2.5" id="location-grid">
+                    <!-- Magazzino S18 -->
+                    <button type="button" data-location="Magazzino S18" onclick="selectLocation(this)"
+                        class="location-btn flex items-center justify-center gap-2.5 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95">
+                        <div class="loc-icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="warehouse" class="w-5 h-5"></i>
+                        </div>
+                        <span>Magazzino S18</span>
+                    </button>
+
+                    <!-- Stanza 314 -->
+                    <button type="button" data-location="Stanza 314" onclick="selectLocation(this)"
+                        class="location-btn flex items-center justify-center gap-2.5 p-3.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-semibold text-sm transition active:scale-95">
+                        <div class="loc-icon-wrap p-2 rounded-lg bg-white text-slate-600 shadow-sm">
+                            <i data-lucide="door-open" class="w-5 h-5"></i>
+                        </div>
+                        <span>Stanza 314</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Campo Opzionale: Note / Utente / Postazione -->
+            <div>
+                <label for="asset-notes" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Note / Utente / Postazione <span class="text-slate-400 font-normal lowercase">(opzionale)</span>
+                </label>
+                <div class="relative">
+                    <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                        <i data-lucide="file-text" class="w-4 h-4 text-slate-400"></i>
+                    </div>
+                    <input type="text" id="asset-notes" placeholder="Es. Mario Rossi - Ufficio 2B" autocomplete="off"
+                        class="w-full pl-10 pr-4 py-3 text-sm text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition">
+                </div>
+            </div>
+
+            <!-- Pulsante Principale Aggiungi -->
+            <button type="button" onclick="handleAddAsset()"
+                class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] transition text-white font-bold text-base py-4 rounded-xl shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2">
+                <i data-lucide="plus-circle" class="w-5 h-5"></i>
+                Aggiungi Asset
+            </button>
+        </section>
+
+        <!-- SEZIONE 3: Esportazione e Gestione Lista -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Esporta Inventario</h2>
+            <div class="grid grid-cols-2 gap-2.5">
+                <button type="button" onclick="exportToExcel()"
+                    class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition text-white font-semibold text-sm py-3 px-3 rounded-xl flex items-center justify-center gap-2 shadow-sm">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                    Excel (.xlsx)
+                </button>
+                <button type="button" onclick="exportToCSV()"
+                    class="bg-slate-700 hover:bg-slate-800 active:scale-95 transition text-white font-semibold text-sm py-3 px-3 rounded-xl flex items-center justify-center gap-2 shadow-sm">
+                    <i data-lucide="file-down" class="w-4 h-4"></i>
+                    CSV (Excel IT)
+                </button>
+            </div>
+            <button type="button" onclick="openClearModal()"
+                class="w-full text-rose-600 hover:bg-rose-50 active:scale-[0.99] transition border border-rose-200 font-semibold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1.5">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                Svuota tutta la lista
+            </button>
+        </section>
+
+        <!-- SEZIONE 4: Elenco Asset Registrati -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-4 border-b border-slate-100 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                        <i data-lucide="list" class="w-4 h-4 text-indigo-600"></i>
+                        Asset Registrati
+                    </h2>
+                    <span id="filtered-count" class="text-xs font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">0 voci</span>
+                </div>
+
+                <!-- Ricerca Rapida -->
+                <div class="relative">
+                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400"></i>
+                    </div>
+                    <input type="text" id="search-input" oninput="renderAssets()" placeholder="Cerca per codice, tipo, posizione o nota..."
+                        class="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+            </div>
+
+            <!-- Contenitore Lista -->
+            <div id="asset-list" class="divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
+                <!-- Popolato via JS -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- MODALE: Avviso Duplicato -->
+    <div id="duplicate-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5 space-y-4">
+            <div class="flex items-start gap-3">
+                <div class="bg-amber-100 text-amber-600 p-2.5 rounded-xl shrink-0">
+                    <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-bold text-slate-900">Codice già presente</h3>
+                    <p class="text-sm text-slate-600 mt-1">
+                        Il codice <strong id="dup-code-label" class="text-slate-900"></strong> è già presente nell'elenco. Vuoi aggiungerlo comunque?
+                    </p>
+                </div>
+            </div>
+            <div class="flex gap-2.5 pt-1">
+                <button type="button" onclick="closeDuplicateModal()"
+                    class="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+                    Annulla
+                </button>
+                <button type="button" onclick="confirmAddDuplicate()"
+                    class="flex-1 py-2.5 px-4 rounded-xl bg-amber-600 text-white font-semibold text-sm hover:bg-amber-700 shadow-sm">
+                    Aggiungi comunque
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALE: Conferma Svuota Lista -->
+    <div id="clear-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5 space-y-4">
+            <div class="flex items-start gap-3">
+                <div class="bg-rose-100 text-rose-600 p-2.5 rounded-xl shrink-0">
+                    <i data-lucide="trash-2" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-bold text-slate-900">Svuota l'intero elenco?</h3>
+                    <p class="text-sm text-slate-600 mt-1">
+                        Questa azione eliminerà tutti gli asset salvati in locale sul dispositivo. Assicurati di aver prima esportato il file Excel.
+                    </p>
+                </div>
+            </div>
+            <div class="flex gap-2.5 pt-1">
+                <button type="button" onclick="closeClearModal()"
+                    class="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+                    Annulla
+                </button>
+                <button type="button" onclick="confirmClearAll()"
+                    class="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700 shadow-sm">
+                    Sì, svuota tutto
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // CONFIGURAZIONE E STATO APPLICAZIONE
+        // ============================================================
+        const STORAGE_KEY = 'asset_scanner_inventory_v1';
+        const CATEGORIES = ['PC Portatile', 'PC Fisso', 'Telefono', 'Monitor', 'Docking Station'];
+
+        const CATEGORY_ICONS = {
+            'PC Portatile': 'laptop',
+            'PC Fisso': 'cpu',
+            'Telefono': 'smartphone',
+            'Monitor': 'monitor',
+            'Docking Station': 'cable'
+        };
+
+        const CATEGORY_COLORS = {
+            'PC Portatile': 'bg-blue-100 text-blue-700',
+            'PC Fisso': 'bg-purple-100 text-purple-700',
+            'Telefono': 'bg-emerald-100 text-emerald-700',
+            'Monitor': 'bg-amber-100 text-amber-700',
+            'Docking Station': 'bg-slate-200 text-slate-700'
+        };
+
+        let assets = [];
+        let selectedDeviceType = '';
+        let selectedLocation = '';
+        let pendingDuplicateEntry = null;
+        let html5QrCode = null;
+        let isScanning = false;
+        let availableCameras = [];
+        let selectedCameraId = '';
+        let torchEnabled = false;
+        let lastScanCode = '';
+        let lastScanTime = 0;
+
+        // ============================================================
+        // INIZIALIZZAZIONE
+        // ============================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+            loadAssets();
+            renderAssets();
+            updateStats();
+            loadCameras();
+
+            // Aggiunta rapida con tasto Invio nel campo Numero Asset
+            const codeInput = document.getElementById('asset-code');
+            if (codeInput) {
+                codeInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAsset();
+                    }
+                });
+            }
+        });
+
+        // ============================================================
+        // GESTIONE LOCALSTORAGE
+        // ============================================================
+        function loadAssets() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                assets = raw ? JSON.parse(raw) : [];
+                if (!Array.isArray(assets)) assets = [];
+            } catch (err) {
+                console.error('Errore lettura localStorage:', err);
+                assets = [];
+            }
+        }
+
+        function saveAssets() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(assets));
+            } catch (err) {
+                console.error('Errore salvataggio localStorage:', err);
+                showToast('Impossibile salvare in locale (memoria piena?).', 'error');
+            }
+        }
+
+        // ============================================================
+        // SCANNER FOTOCAMERA (html5-qrcode)
+        // ============================================================
+        async function loadCameras() {
+            if (typeof Html5Qrcode === 'undefined') return;
+            try {
+                const devices = await Html5Qrcode.getCameras();
+                if (devices && devices.length > 0) {
+                    availableCameras = devices;
+                    const selectWrap = document.getElementById('camera-select-wrap');
+                    const selectEl = document.getElementById('camera-select');
+
+                    // Popola le opzioni del menu a tendina con tutte le fotocamere rilevate
+                    selectEl.innerHTML = devices.map((d, idx) =>
+                        `<option value="${escapeHtml(d.id)}">${escapeHtml(d.label || `Fotocamera ${idx + 1}`)}</option>`
+                    ).join('');
+
+                    // Preseleziona la fotocamera posteriore se presente (solo se non ne hai già scelta una)
+                    if (!selectedCameraId || !devices.some(d => d.id === selectedCameraId)) {
+                        const backCam = devices.find(d => /back|rear|posteriore|environment/i.test(d.label));
+                        selectedCameraId = backCam ? backCam.id : devices[0].id;
+                    }
+                    selectEl.value = selectedCameraId;
+
+                    // Mostra il menu appena è presente almeno una fotocamera
+                    selectWrap.classList.remove('hidden');
+                }
+            } catch (err) {
+                // I permessi potrebbero non essere ancora stati concessi
+                console.warn('Elenco fotocamere non ancora disponibile:', err);
+            }
+        }
+
+        async function onCameraChange() {
+            const selectEl = document.getElementById('camera-select');
+            const newId = selectEl.value;
+            if (!newId) return;
+            selectedCameraId = newId;
+            if (isScanning) {
+                await stopScanner();
+                // Piccola pausa per permettere al sistema di rilasciare la webcam precedente
+                await new Promise(r => setTimeout(r, 250));
+                await startScanner();
+            }
+        }
+
+        async function startScanner() {
+            const placeholder = document.getElementById('scanner-placeholder');
+            const reader = document.getElementById('reader');
+            const errorBox = document.getElementById('camera-error');
+            const btnStart = document.getElementById('btn-start-scan');
+            const btnStop = document.getElementById('btn-stop-scan');
+
+            errorBox.classList.add('hidden');
+            errorBox.textContent = '';
+
+            if (typeof Html5Qrcode === 'undefined') {
+                errorBox.textContent = 'Libreria scanner non caricata. Controlla la connessione Internet.';
+                errorBox.classList.remove('hidden');
+                return;
+            }
+
+            try {
+                placeholder.classList.add('hidden');
+                reader.classList.remove('hidden');
+                btnStart.classList.add('hidden');
+                btnStop.classList.remove('hidden');
+
+                if (!html5QrCode) {
+                    html5QrCode = new Html5Qrcode('reader');
+                }
+
+                // Se c'è un deviceId selezionato lo passiamo come stringa diretta
+                // per evitare che videoConstraints sovrascriva la webcam scelta
+                const cameraConfig = selectedCameraId
+                    ? selectedCameraId
+                    : { facingMode: 'environment' };
+
+                const scanConfig = {
+                    fps: 10,
+                    qrbox: { width: 260, height: 150 },
+                    aspectRatio: 1.777778,
+                    experimentalFeatures: {
+                        useBarCodeDetectorIfSupported: true
+                    }
+                };
+
+                await html5QrCode.start(
+                    cameraConfig,
+                    scanConfig,
+                    (decodedText) => onScanSuccess(decodedText),
+                    () => {}
+                );
+                isScanning = true;
+
+                // Mostra controlli messa a fuoco / torcia e applica alta risoluzione/autofocus via traccia attiva
+                setupCameraControls();
+
+                // Aggiorna l'elenco delle webcam ora che i permessi sono concessi
+                if (availableCameras.length <= 1) {
+                    loadCameras();
+                }
+            } catch (err) {
+                console.error('Errore avvio fotocamera:', err);
+                errorBox.textContent = 'Impossibile avviare la fotocamera selezionata. Prova a sceglierne un\'altra o controlla i permessi HTTPS.';
+                errorBox.classList.remove('hidden');
+                stopScanner();
+            }
+        }
+
+        function getActiveVideoTrack() {
+            const videoEl = document.querySelector('#reader video');
+            if (!videoEl || !videoEl.srcObject) return null;
+            const tracks = videoEl.srcObject.getVideoTracks();
+            return tracks && tracks.length > 0 ? tracks[0] : null;
+        }
+
+        function setupCameraControls() {
+            const controls = document.getElementById('camera-controls');
+            const torchBtn = document.getElementById('btn-torch');
+            controls.classList.remove('hidden');
+            torchEnabled = false;
+
+            const track = getActiveVideoTrack();
+            if (track && typeof track.getCapabilities === 'function') {
+                const caps = track.getCapabilities();
+                if (caps.torch) {
+                    torchBtn.classList.remove('hidden');
+                } else {
+                    torchBtn.classList.add('hidden');
+                }
+                // Prova a forzare autofocus continuo se supportato
+                if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                    track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+                }
+            }
+        }
+
+        async function triggerRefocus() {
+            const track = getActiveVideoTrack();
+            if (!track || typeof track.applyConstraints !== 'function') {
+                showToast('Autofocus manuale non supportato da questo browser.', 'info');
+                return;
+            }
+            try {
+                // Breve ciclo single-shot -> continuous per forzare la messa a fuoco
+                await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
+                await new Promise(r => setTimeout(r, 250));
+                await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+                showToast('Messa a fuoco aggiornata.', 'success');
+            } catch (err) {
+                console.warn('Errore refocus:', err);
+                showToast('Avvicina o allontana leggermente il codice.', 'info');
+            }
+        }
+
+        async function toggleTorch() {
+            const track = getActiveVideoTrack();
+            const torchBtn = document.getElementById('btn-torch');
+            if (!track) return;
+            try {
+                torchEnabled = !torchEnabled;
+                await track.applyConstraints({ advanced: [{ torch: torchEnabled }] });
+                if (torchEnabled) {
+                    torchBtn.classList.remove('bg-amber-50', 'text-amber-800');
+                    torchBtn.classList.add('bg-amber-500', 'text-white');
+                } else {
+                    torchBtn.classList.remove('bg-amber-500', 'text-white');
+                    torchBtn.classList.add('bg-amber-50', 'text-amber-800');
+                }
+            } catch (err) {
+                console.warn('Errore torcia:', err);
+                showToast('Torcia non disponibile su questa fotocamera.', 'warning');
+            }
+        }
+
+        async function stopScanner() {
+            const placeholder = document.getElementById('scanner-placeholder');
+            const reader = document.getElementById('reader');
+            const btnStart = document.getElementById('btn-start-scan');
+            const btnStop = document.getElementById('btn-stop-scan');
+            const controls = document.getElementById('camera-controls');
+
+            try {
+                if (html5QrCode && isScanning) {
+                    await html5QrCode.stop();
+                }
+            } catch (err) {
+                console.error('Errore arresto fotocamera:', err);
+            } finally {
+                isScanning = false;
+                torchEnabled = false;
+                if (controls) controls.classList.add('hidden');
+                reader.classList.add('hidden');
+                placeholder.classList.remove('hidden');
+                btnStop.classList.add('hidden');
+                btnStart.classList.remove('hidden');
+            }
+        }
+
+        function onScanSuccess(decodedText) {
+            const cleanCode = decodedText.trim();
+            const now = Date.now();
+            const keepOpen = document.getElementById('continuous-scan-toggle')?.checked;
+
+            // Evita letture duplicate ravvicinate dello stesso codice se la fotocamera resta accesa
+            if (keepOpen && cleanCode === lastScanCode && (now - lastScanTime) < 2000) {
+                return;
+            }
+            lastScanCode = cleanCode;
+            lastScanTime = now;
+
+            const input = document.getElementById('asset-code');
+            const formCard = document.getElementById('form-card');
+
+            input.value = cleanCode;
+            if (navigator.vibrate) {
+                navigator.vibrate(80);
+            }
+
+            // Flash visivo verde
+            formCard.classList.remove('scan-flash');
+            void formCard.offsetWidth;
+            formCard.classList.add('scan-flash');
+
+            showToast(`Codice letto: ${cleanCode}`, 'success');
+            if (!keepOpen) {
+                stopScanner();
+            }
+        }
+
+        async function handleImageScan(inputEl) {
+            const file = inputEl.files && inputEl.files[0];
+            if (!file) return;
+
+            const errorBox = document.getElementById('camera-error');
+            errorBox.classList.add('hidden');
+
+            if (typeof Html5Qrcode === 'undefined') {
+                showToast('Libreria scanner non caricata.', 'error');
+                return;
+            }
+
+            try {
+                if (!html5QrCode) {
+                    html5QrCode = new Html5Qrcode('reader');
+                }
+                if (isScanning) {
+                    await stopScanner();
+                }
+                showToast('Lettura codice dalla foto...', 'info');
+                const decodedText = await html5QrCode.scanFile(file, true);
+                onScanSuccess(decodedText);
+            } catch (err) {
+                console.error('Errore lettura foto:', err);
+                errorBox.textContent = 'Nessun codice a barre trovato nella foto. Prova ad avvicinarti di più, mettere a fuoco e scattare con buona luce.';
+                errorBox.classList.remove('hidden');
+            } finally {
+                inputEl.value = '';
+            }
+        }
+
+        // ============================================================
+        // SELEZIONE DISPOSITIVO E POSIZIONE
+        // ============================================================
+        function selectDeviceType(btn) {
+            selectedDeviceType = btn.getAttribute('data-type');
+
+            // Resetta lo stile di tutti i pulsanti dispositivo
+            document.querySelectorAll('.device-btn').forEach(el => {
+                el.classList.remove('border-indigo-600', 'bg-indigo-50', 'text-indigo-800', 'ring-2', 'ring-indigo-200');
+                el.classList.add('border-slate-200', 'bg-slate-50', 'text-slate-700');
+                const iconWrap = el.querySelector('.icon-wrap');
+                iconWrap.classList.remove('bg-indigo-600', 'text-white');
+                iconWrap.classList.add('bg-white', 'text-slate-600');
+            });
+
+            // Evidenzia il pulsante selezionato
+            btn.classList.remove('border-slate-200', 'bg-slate-50', 'text-slate-700');
+            btn.classList.add('border-indigo-600', 'bg-indigo-50', 'text-indigo-800', 'ring-2', 'ring-indigo-200');
+            const activeIconWrap = btn.querySelector('.icon-wrap');
+            activeIconWrap.classList.remove('bg-white', 'text-slate-600');
+            activeIconWrap.classList.add('bg-indigo-600', 'text-white');
+        }
+
+        function selectLocation(btn) {
+            selectedLocation = btn.getAttribute('data-location');
+
+            // Resetta lo stile di tutti i pulsanti posizione
+            document.querySelectorAll('.location-btn').forEach(el => {
+                el.classList.remove('border-teal-600', 'bg-teal-50', 'text-teal-800', 'ring-2', 'ring-teal-200');
+                el.classList.add('border-slate-200', 'bg-slate-50', 'text-slate-700');
+                const iconWrap = el.querySelector('.loc-icon-wrap');
+                iconWrap.classList.remove('bg-teal-600', 'text-white');
+                iconWrap.classList.add('bg-white', 'text-slate-600');
+            });
+
+            // Evidenzia il pulsante posizione selezionato
+            btn.classList.remove('border-slate-200', 'bg-slate-50', 'text-slate-700');
+            btn.classList.add('border-teal-600', 'bg-teal-50', 'text-teal-800', 'ring-2', 'ring-teal-200');
+            const activeIconWrap = btn.querySelector('.loc-icon-wrap');
+            activeIconWrap.classList.remove('bg-white', 'text-slate-600');
+            activeIconWrap.classList.add('bg-teal-600', 'text-white');
+        }
+
+        function clearAssetInput() {
+            document.getElementById('asset-code').value = '';
+            document.getElementById('asset-code').focus();
+        }
+
+        // ============================================================
+        // AGGIUNTA E RIMOZIONE ASSET
+        // ============================================================
+        function handleAddAsset() {
+            const code = document.getElementById('asset-code').value.trim();
+            const notes = document.getElementById('asset-notes').value.trim();
+
+            if (!code) {
+                showToast('Inserisci o scansiona un Numero Asset.', 'warning');
+                document.getElementById('asset-code').focus();
+                return;
+            }
+            if (!selectedDeviceType) {
+                showToast('Seleziona il Tipo Dispositivo.', 'warning');
+                return;
+            }
+            if (!selectedLocation) {
+                showToast('Seleziona la Posizione (Magazzino S18 o Stanza 314).', 'warning');
+                return;
+            }
+
+            const newEntry = {
+                id: Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+                timestamp: new Date().toLocaleString('it-IT', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit'
+                }),
+                code: code,
+                type: selectedDeviceType,
+                location: selectedLocation,
+                notes: notes
+            };
+
+            const isDuplicate = assets.some(item => item.code.toLowerCase() === code.toLowerCase());
+            if (isDuplicate) {
+                pendingDuplicateEntry = newEntry;
+                document.getElementById('dup-code-label').textContent = code;
+                document.getElementById('duplicate-modal').classList.remove('hidden');
+                return;
+            }
+
+            commitAsset(newEntry);
+        }
+
+        function commitAsset(entry) {
+            assets.unshift(entry);
+            saveAssets();
+            renderAssets();
+            updateStats();
+
+            // Pulisce solo codice e note per velocizzare la scansione successiva
+            document.getElementById('asset-code').value = '';
+            document.getElementById('asset-notes').value = '';
+
+            if (navigator.vibrate) {
+                navigator.vibrate([40, 30, 40]);
+            }
+            showToast(`Asset "${entry.code}" aggiunto (${entry.type} • ${entry.location})!`, 'success');
+        }
+
+        function deleteAsset(id) {
+            assets = assets.filter(item => item.id !== id);
+            saveAssets();
+            renderAssets();
+            updateStats();
+            showToast('Asset eliminato.', 'info');
+        }
+
+        // ============================================================
+        // MODALI (DUPLICATO E SVUOTA LISTA)
+        // ============================================================
+        function closeDuplicateModal() {
+            pendingDuplicateEntry = null;
+            document.getElementById('duplicate-modal').classList.add('hidden');
+        }
+
+        function confirmAddDuplicate() {
+            if (pendingDuplicateEntry) {
+                commitAsset(pendingDuplicateEntry);
+            }
+            closeDuplicateModal();
+        }
+
+        function openClearModal() {
+            if (assets.length === 0) {
+                showToast('La lista è già vuota.', 'info');
+                return;
+            }
+            document.getElementById('clear-modal').classList.remove('hidden');
+        }
+
+        function closeClearModal() {
+            document.getElementById('clear-modal').classList.add('hidden');
+        }
+
+        function confirmClearAll() {
+            assets = [];
+            saveAssets();
+            renderAssets();
+            updateStats();
+            closeClearModal();
+            showToast('Elenco svuotato.', 'info');
+        }
+
+        // ============================================================
+        // RENDERING LISTA E STATISTICHE
+        // ============================================================
+        function updateStats() {
+            const totalEl = document.getElementById('total-count');
+            const statsEl = document.getElementById('category-stats');
+
+            totalEl.textContent = assets.length;
+
+            const counts = {};
+            CATEGORIES.forEach(cat => counts[cat] = 0);
+            assets.forEach(item => {
+                if (counts[item.type] !== undefined) {
+                    counts[item.type]++;
+                }
+            });
+
+            statsEl.innerHTML = CATEGORIES.map(cat => `
+                <span class="inline-flex items-center gap-1.5 bg-indigo-900/70 border border-indigo-500/30 text-indigo-100 px-2.5 py-1 rounded-full">
+                    <span class="font-medium">${escapeHtml(cat)}:</span>
+                    <strong class="text-white">${counts[cat]}</strong>
+                </span>
+            `).join('');
+        }
+
+        function renderAssets() {
+            const listEl = document.getElementById('asset-list');
+            const filteredCountEl = document.getElementById('filtered-count');
+            const query = (document.getElementById('search-input').value || '').trim().toLowerCase();
+
+            const filtered = assets.filter(item => {
+                if (!query) return true;
+                return (
+                    item.code.toLowerCase().includes(query) ||
+                    item.type.toLowerCase().includes(query) ||
+                    (item.location && item.location.toLowerCase().includes(query)) ||
+                    (item.notes && item.notes.toLowerCase().includes(query))
+                );
+            });
+
+            filteredCountEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'voce' : 'voci'}`;
+
+            if (filtered.length === 0) {
+                listEl.innerHTML = `
+                    <div class="p-8 text-center text-slate-400">
+                        <p class="text-sm font-medium">${assets.length === 0 ? 'Nessun asset registrato.' : 'Nessun risultato per la ricerca.'}</p>
+                        <p class="text-xs mt-1">${assets.length === 0 ? 'Scansiona o inserisci il primo codice in alto.' : 'Prova a modificare le parole chiave.'}</p>
+                    </div>
+                `;
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(item => {
+                const iconName = CATEGORY_ICONS[item.type] || 'box';
+                const badgeClass = CATEGORY_COLORS[item.type] || 'bg-slate-100 text-slate-700';
+                const locationBadge = item.location
+                    ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 inline-flex items-center gap-1"><i data-lucide="map-pin" class="w-2.5 h-2.5"></i>${escapeHtml(item.location)}</span>`
+                    : '';
+                return `
+                    <div class="p-3.5 flex items-start justify-between gap-3 hover:bg-slate-50 transition">
+                        <div class="flex items-start gap-3 min-w-0">
+                            <div class="${badgeClass} p-2 rounded-xl shrink-0 mt-0.5">
+                                <i data-lucide="${iconName}" class="w-4 h-4"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="font-bold text-slate-900 text-sm break-all">${escapeHtml(item.code)}</span>
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeClass}">${escapeHtml(item.type)}</span>
+                                    ${locationBadge}
+                                </div>
+                                ${item.notes ? `<p class="text-xs text-slate-600 mt-1 break-words">${escapeHtml(item.notes)}</p>` : ''}
+                                <p class="text-[11px] text-slate-400 mt-1">${escapeHtml(item.timestamp)}</p>
+                            </div>
+                        </div>
+                        <button type="button" onclick="deleteAsset('${item.id}')" title="Elimina"
+                            class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition shrink-0">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        }
+
+        // ============================================================
+        // ESPORTAZIONE EXCEL (.xlsx) E CSV (.csv)
+        // ============================================================
+        function getDateFilename(ext) {
+            const now = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            return `inventario_asset_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.${ext}`;
+        }
+
+        function exportToExcel() {
+            if (assets.length === 0) {
+                showToast('Nessun asset da esportare.', 'warning');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                showToast('Libreria Excel non caricata. Usa il pulsante CSV.', 'error');
+                return;
+            }
+
+            try {
+                // Prepara i dati in ordine cronologico (dal meno recente al più recente o come visualizzato)
+                const rows = assets.map(item => ({
+                    'Data/Ora': item.timestamp,
+                    'Numero Asset': item.code,
+                    'Tipo Dispositivo': item.type,
+                    'Posizione': item.location || '',
+                    'Note': item.notes || ''
+                }));
+
+                const worksheet = XLSX.utils.json_to_sheet(rows);
+                // Imposta larghezza automatica colonne
+                worksheet['!cols'] = [
+                    { wch: 20 }, // Data/Ora
+                    { wch: 22 }, // Numero Asset
+                    { wch: 18 }, // Tipo Dispositivo
+                    { wch: 18 }, // Posizione
+                    { wch: 35 }  // Note
+                ];
+
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventario Asset');
+                XLSX.writeFile(workbook, getDateFilename('xlsx'));
+
+                showToast('File Excel (.xlsx) scaricato!', 'success');
+            } catch (err) {
+                console.error('Errore esportazione Excel:', err);
+                showToast('Errore durante la creazione del file Excel.', 'error');
+            }
+        }
+
+        function exportToCSV() {
+            if (assets.length === 0) {
+                showToast('Nessun asset da esportare.', 'warning');
+                return;
+            }
+
+            // BOM UTF-8 (\uFEFF) e separatore ";" per apertura diretta in Excel italiano
+            const header = ['Data/Ora', 'Numero Asset', 'Tipo Dispositivo', 'Posizione', 'Note'].join(';');
+            const lines = assets.map(item => {
+                const cols = [
+                    item.timestamp,
+                    item.code,
+                    item.type,
+                    item.location || '',
+                    (item.notes || '').replace(/[\r\n]+/g, ' ')
+                ];
+                return cols.map(val => `"${String(val).replace(/"/g, '""')}"`).join(';');
+            });
+
+            const csvContent = '\uFEFF' + [header, ...lines].join('\r\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.setAttribute('href', url);
+            link.setAttribute('download', getDateFilename('csv'));
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast('File CSV scaricato!', 'success');
+        }
+
+        // ============================================================
+        // UTILITY: TOAST E SICUREZZA HTML
+        // ============================================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const styles = {
+                success: 'bg-emerald-600 text-white',
+                warning: 'bg-amber-500 text-white',
+                error: 'bg-rose-600 text-white',
+                info: 'bg-slate-800 text-white'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `${styles[type] || styles.info} text-xs font-semibold px-4 py-3 rounded-xl shadow-lg text-center transition-all duration-300 opacity-0 -translate-y-2`;
+            toast.textContent = message;
+
+            container.appendChild(toast);
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', '-translate-y-2');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 2600);
+        }
+
+        function escapeHtml(text) {
+            const map = {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            };
+            return String(text).replace(/[&<>"']/g, m => map[m]);
+        }
+    </script>
+
+    <!-- Sincronizzazione Cloud in tempo reale -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const statusDot = document.getElementById('cloud-status-dot');
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let assetsColRef = null;
+
+        function setCloudStatus(state) {
+            if (!statusDot) return;
+            statusDot.classList.remove('bg-amber-400', 'bg-emerald-400', 'bg-rose-400');
+            if (state === 'online') {
+                statusDot.classList.add('bg-emerald-400');
+                statusDot.title = 'Cloud connesso e sincronizzato';
+            } else if (state === 'offline') {
+                statusDot.classList.add('bg-rose-400');
+                statusDot.title = 'Modalità offline / Cloud non disponibile';
+            } else {
+                statusDot.classList.add('bg-amber-400');
+                statusDot.title = 'Connessione al cloud in corso...';
+            }
+        }
+
+        async function initCloudSync() {
+            try {
+                if (typeof __firebase_config === 'undefined') {
+                    setCloudStatus('offline');
+                    return;
+                }
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Autenticazione obbligatoria prima di qualsiasi operazione
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    const cred = await signInWithCustomToken(auth, __initial_auth_token);
+                    currentUser = cred.user;
+                } else {
+                    const cred = await signInAnonymously(auth);
+                    currentUser = cred.user;
+                }
+
+                if (!currentUser) {
+                    setCloudStatus('offline');
+                    return;
+                }
+
+                // Percorso pubblico condiviso tra telefono e PC
+                assetsColRef = collection(db, 'artifacts', appId, 'public', 'data', 'assets');
+
+                // Ascolto in tempo reale (nessuna query complessa: ordinamento in JS)
+                onSnapshot(
+                    assetsColRef,
+                    (snapshot) => {
+                        const cloudAssets = [];
+                        snapshot.forEach((docSnap) => {
+                            const data = docSnap.data();
+                            cloudAssets.push({
+                                id: docSnap.id,
+                                timestamp: data.timestamp || '',
+                                code: data.code || '',
+                                type: data.type || '',
+                                location: data.location || '',
+                                notes: data.notes || '',
+                                createdAt: data.createdAt || 0
+                            });
+                        });
+                        // Ordina dal più recente al meno recente
+                        cloudAssets.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+                        assets = cloudAssets;
+                        renderAssets();
+                        updateStats();
+                        setCloudStatus('online');
+                    },
+                    (error) => {
+                        console.error('Errore sincronizzazione cloud:', error);
+                        setCloudStatus('offline');
+                    }
+                );
+
+                // Sostituisce il salvataggio locale con salvataggio diretto nel cloud
+                const originalCommitAsset = window.commitAsset;
+                window.commitAsset = async function (entry) {
+                    if (!currentUser || !assetsColRef) {
+                        originalCommitAsset(entry);
+                        return;
+                    }
+                    try {
+                        const docId = String(entry.id);
+                        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'assets', docId);
+                        await setDoc(docRef, {
+                            timestamp: entry.timestamp,
+                            code: entry.code,
+                            type: entry.type,
+                            location: entry.location,
+                            notes: entry.notes || '',
+                            createdAt: Date.now()
+                        });
+
+                        document.getElementById('asset-code').value = '';
+                        document.getElementById('asset-notes').value = '';
+
+                        if (navigator.vibrate) {
+                            navigator.vibrate([40, 30, 40]);
+                        }
+                        showToast(`Asset "${entry.code}" salvato nel cloud!`, 'success');
+                    } catch (err) {
+                        console.error('Errore salvataggio cloud:', err);
+                        showToast('Errore di salvataggio nel cloud. Riprova.', 'error');
+                    }
+                };
+
+                const originalDeleteAsset = window.deleteAsset;
+                window.deleteAsset = async function (id) {
+                    if (!currentUser || !assetsColRef) {
+                        originalDeleteAsset(id);
+                        return;
+                    }
+                    try {
+                        await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assets', String(id)));
+                        showToast('Asset eliminato dal cloud.', 'info');
+                    } catch (err) {
+                        console.error('Errore eliminazione cloud:', err);
+                        showToast('Impossibile eliminare dal cloud.', 'error');
+                    }
+                };
+
+                const originalConfirmClearAll = window.confirmClearAll;
+                window.confirmClearAll = async function () {
+                    if (!currentUser || !assetsColRef) {
+                        originalConfirmClearAll();
+                        return;
+                    }
+                    try {
+                        const snap = await getDocs(assetsColRef);
+                        const deletions = [];
+                        snap.forEach((docSnap) => {
+                            deletions.push(deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assets', docSnap.id)));
+                        });
+                        await Promise.all(deletions);
+                        closeClearModal();
+                        showToast('Elenco cloud svuotato.', 'info');
+                    } catch (err) {
+                        console.error('Errore svuotamento cloud:', err);
+                        showToast('Errore durante lo svuotamento del cloud.', 'error');
+                    }
+                };
+
+            } catch (err) {
+                console.error('Errore inizializzazione cloud:', err);
+                setCloudStatus('offline');
+            }
+        }
+
+        initCloudSync();
+    </script>
+</body>
+</html>
